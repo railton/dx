@@ -81,6 +81,7 @@ que diverge do default** — na maioria dos projetos é uma linha (duas, com Azu
 # ── dx (dev-exec wrapper) ───────────────────────────────────────
 DX_PG_DB=meu_db          # único obrigatório (sem default, de propósito)
 DX_AZDO_PAT=<seu-token>  # só p/ `dx wi`; sem ele, os outros comandos seguem normais
+                         # escopo Work Items: Read (leitura) ou Read & write (--estado/--comentar)
 ```
 
 Org e projeto do Azure DevOps **não precisam ser declarados**: o `dx` os deriva do
@@ -302,6 +303,10 @@ dx wi 1234 --relacoes               # + relações (pai/filho/relacionados)
 dx wi 1234 --no-anexos              # só texto (não baixa nada — bom p/ pipe/grep)
 dx wi 1234 --dir /tmp/wi            # baixa anexos num diretório específico
 dx wi 1234 --json                   # JSON cru da API (pra pipar em jq)
+dx wi lista --tipo Bug --dias 14    # itens abertos criados nos últimos N dias (default 7)
+dx wi 1234 --mencao                 # HTML da menção ao criador (p/ usar no comentário)
+dx wi 1234 --comentar c.html        # ESCRITA: publica o HTML como comentário (- = stdin)
+dx wi 1234 --estado "Active"        # ESCRITA: muda o estado do item
 dx --raw wi 1234                    # texto integral, sem truncar linhas longas
 ```
 

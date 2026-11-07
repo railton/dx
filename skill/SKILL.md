@@ -7,10 +7,12 @@ description: >-
   rodar o console do framework (migrations, cache, filas) sem `docker exec`
   manual; ler o log do app sem o ruído de stack trace de dependências; puxar
   work items do Azure DevOps (Bug/Task/chamado) já em texto limpo, com
-  anexos/prints; e rodar comandos/logs por SSH com ruído filtrado. Dispara ao
+  anexos/prints, e atualizar estado/comentar com menção (fluxo de task de QA:
+  Active → correção → For Test marcando o QA); e rodar comandos/logs por SSH com ruído filtrado. Dispara ao
   consultar banco de dados, rodar migration/limpar cache/mexer em filas,
   investigar erro ou exceção no log da aplicação, abrir um chamado/work item/
-  ticket do Azure DevOps, ou coletar logs de um servidor remoto.
+  ticket do Azure DevOps, tratar tasks/cards abertos pelo QA (mover para
+  Active/For Test, comentar marcando o QA), ou coletar logs de um servidor remoto.
 ---
 
 # dx — dev-exec wrapper
@@ -30,7 +32,8 @@ Antes de detalhes, rode `dx --help` (e veja o `EXAMPLE.md` no repositório do dx
   (roda o psql via `ssh → docker exec -i`, query por stdin). Ou fixe `DX_PG_SSH` na config do projeto.
 - **Chamado / work item do Azure DevOps** → `dx wi <id>` (task inteira: repro, TODOS os
   campos preenchidos — inclusive os custom, tipo "Protótipo" —, comentários, anexos; e
-  baixa os prints inline automaticamente).
+  baixa os prints inline automaticamente). Tasks do QA, mudar estado ou comentar →
+  `dx wi lista` / `--estado` / `--comentar` (ver "Fluxo de task de QA").
 - **Logs / comandos num servidor** → `dx ssh <host> "<comando>"` (remove timestamp/host/PID + dedup).
 - **Console do framework** (migrations, cache, filas) → `dx yii <cmd>` em vez de `docker exec … ./yii`.
 - **Log do app** (erro/exceção) → `dx logs` (colapsa stack de dependências, mantém frames do projeto).
@@ -123,6 +126,46 @@ está só na descrição, e leia também as tasks pai/filhas (`--relacoes`) quan
 Os prints inline vão para `/tmp/dx-wi-<id>/` — para VER as imagens, use `Read` nos
 caminhos listados na seção `--- Anexos ---`. O PAT sai do `.env` do projeto (chave
 `DX_AZDO_PAT`); **nunca** ecoe o token.
+
+### Listar e escrever
+
+```bash
+dx wi lista --tipo "Task QA"          # abertos criados nos últimos 7 dias (--dias N)
+dx wi <id> --mencao                   # HTML da menção ao criador (para o comentário)
+dx wi <id> --comentar c<id>.html      # ESCRITA: publica o comentário (HTML; - = stdin)
+dx wi <id> --estado "For Test"        # ESCRITA: muda o estado
+```
+
+Escrita exige PAT com escopo **Work Items (Read & write)**. Estado inexistente é recusado
+pela API com a lista do processo — não adivinhe nome de estado; leia o atual no `dx wi <id>`.
+**Toda escrita no Azure precisa de autorização explícita do usuário, por passo**: mover
+estado, comentar e mencionar alguém são ações visíveis para o time.
+
+### Fluxo de task de QA (bug aberto pelo QA)
+
+Quando o usuário pede para analisar/resolver as tasks que o QA abriu:
+
+1. **Identificar** — `dx wi lista --tipo "<tipo das tasks de QA>"`; confirme com o usuário quais entram.
+2. **Analisar cada uma inteira** — `dx wi <id> --relacoes` + `Read` nos prints + item pai. Para
+   cada task: é bug ou não, causa **com evidência** (código, banco do ambiente em que o QA testou,
+   trilha de auditoria) e correção proposta. Termine pedindo autorização para o passo 3.
+3. 🔒 **Mover para em andamento** (ex.: `--estado Active`) ao começar a implementar.
+4. **Corrigir e testar** na branch que o usuário indicar.
+5. 🔒 **Commit** (um por task, com o id na mensagem) e 🔒 **push** — cada um com autorização.
+6. 🔒 **Mostrar o texto dos comentários antes** e, aprovados, publicar e mover para o estado de
+   teste (ex.: `--estado "For Test"`). Publique o comentário antes de mudar o estado.
+
+Modelo do comentário (HTML, um por task; a menção vem de `dx wi <id> --mencao`):
+
+```html
+<div>{MENCAO} Disponível para teste na branch <code>{branch}</code> (commit <code>{hash}</code>).</div>
+<div><b>Causa:</b> {o que provocava o bug, com a evidência}.</div>
+<div><b>Correção:</b> {o que mudou, na linguagem da tela}.</div>
+<div><b>Atenção no teste:</b> {mudança de comportamento, massa a usar, limitação conhecida}.</div>
+```
+
+A menção nesse formato aparece como link e notifica a pessoa. A API não devolve a lista de
+menções do comentário — para confirmar, peça ao usuário para olhar o item.
 
 ## SSH (`dx ssh`)
 

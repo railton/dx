@@ -29,6 +29,12 @@
 #   dx wi  <id> --no-anexos           não baixa anexos (só texto, p/ pipe/grep)
 #   dx wi  <id> --dir <D>             baixa anexos em D (default: $TMPDIR/dx-wi-<id>)
 #   dx wi  <id> --json                JSON cru da API (pra pipar em jq)
+#   dx wi  lista [--tipo T] [--dias N]
+#                                     Itens abertos criados nos últimos N dias (default 7)
+#   dx wi  <id> --mencao              HTML da menção ao criador do item (p/ --comentar)
+#   dx wi  <id> --comentar <arq.html> ESCRITA: publica o HTML como comentário (- = stdin)
+#   dx wi  <id> --estado "<Estado>"   ESCRITA: muda o estado (ex.: Active, "For Test")
+#                                     Escrita exige PAT com Work Items (Read & write)
 #
 # Flags globais:
 #   --raw                 Desliga o pipeline de redução (output cru / texto integral)
@@ -622,6 +628,81 @@ azdo_api() {
   cat "$body_file"; rm -f "$body_file"
 }
 
+# Escrita na REST API (PATCH/POST). $1=método $2=path $3=pat $4=content-type $5=arquivo do corpo.
+# Escopo exigido: Work Items (Read & write). Erro → bloco vermelho + exit.
+azdo_send() {
+  local method="$1" path="$2" pat="$3" ctype="$4" data_file="$5"
+  local url="https://dev.azure.com/${WI_ORG}${path}"
+  local body_file code rc=0
+  body_file="$(mktemp)"
+  code="$(curl -sS -u ":${pat}" -X "$method" -H "Content-Type: ${ctype}" \
+    --data-binary "@${data_file}" "$url" -o "$body_file" -w '%{http_code}')" || rc=$?
+  if [[ $rc -ne 0 || ! "$code" =~ ^2 ]]; then
+    local msg; msg="$(jq -r '.message // empty' "$body_file" 2>/dev/null || true)"
+    rm -f "$body_file"
+    error "Azure DevOps recusou ${method} (HTTP ${code:-?}, curl exit $rc)"
+    info  "url: $url"
+    if [[ -n "$msg" ]]; then info "mensagem: $msg"; fi
+    if [[ "$code" == "203" || "$code" == "401" || "$code" == "403" ]]; then
+      info "dica: o PAT precisa do escopo Work Items (Read & write) para escrever"
+    fi
+    exit 1
+  fi
+  cat "$body_file"; rm -f "$body_file"
+}
+
+# dx wi lista [--tipo T] [--dias N]: work items abertos (fora Closed/Resolved/Removed)
+# criados nos últimos N dias (default 7), opcionalmente de um tipo. Uma linha por item.
+cmd_wi_lista() {
+  local tipo="" dias=7
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --tipo) tipo="${2:-}"; [[ -z "$tipo" ]] && die "--tipo requer um valor"; shift 2 ;;
+      --dias) dias="${2:-}"; [[ "$dias" =~ ^[0-9]+$ ]] || die "--dias requer um número"; shift 2 ;;
+      *)      die "flag desconhecida em wi lista: $1" ;;
+    esac
+  done
+  local pat; pat="$(load_azdo_pat)"
+  local where="[System.TeamProject] = @project AND [System.State] NOT IN ('Closed','Resolved','Removed') AND [System.CreatedDate] >= @Today-${dias}"
+  if [[ -n "$tipo" ]]; then
+    where+=" AND [System.WorkItemType] = '${tipo//\'/\'\'}'"
+  fi
+  local q; q="$(mktemp)"
+  jq -n --arg w "$where" '{query: ("SELECT [System.Id] FROM WorkItems WHERE " + $w + " ORDER BY [System.Id]")}' >"$q"
+  local ids
+  ids="$(azdo_send POST "/${WI_PROJECT}/_apis/wit/wiql?api-version=7.1" "$pat" application/json "$q" \
+    | jq -r '[.workItems[]?.id | tostring] | join(",")')"
+  rm -f "$q"
+  if [[ -z "$ids" ]]; then echo "(nenhum)"; return 0; fi
+  azdo_api "/${WI_PROJECT}/_apis/wit/workitems?ids=${ids}&fields=System.Id,System.WorkItemType,System.State,System.Title,System.CreatedBy,System.AssignedTo&api-version=7.1" "$pat" \
+    | jq -r '.value[].fields | "\(.["System.Id"]) | \(.["System.WorkItemType"]) | \(.["System.State"]) | \(.["System.CreatedBy"].displayName // "-") -> \(.["System.AssignedTo"].displayName // "-") | \(.["System.Title"])"'
+}
+
+# Escritas do `dx wi <id>`: comentário (HTML) e/ou mudança de estado.
+# Comentário vai antes do estado — se o estado falhar, o aviso já ficou registrado.
+_wi_escrever() {
+  local id="$1" estado="$2" comentario="$3" pat="$4"
+  if [[ -n "$comentario" ]]; then
+    local src="$comentario" corpo cid
+    if [[ "$src" == "-" ]]; then src="/dev/stdin"; fi
+    [[ "$src" == "/dev/stdin" || -f "$src" ]] || die "arquivo do comentário não encontrado: $comentario"
+    corpo="$(mktemp)"
+    jq -Rs '{text: .}' <"$src" >"$corpo"
+    cid="$(azdo_send POST "/${WI_PROJECT}/_apis/wit/workItems/${id}/comments?api-version=7.1-preview.4" "$pat" application/json "$corpo" | jq -r '.id')"
+    rm -f "$corpo"
+    echo "#${id}: comentário ${cid} publicado"
+  fi
+  if [[ -n "$estado" ]]; then
+    local patch novo
+    patch="$(mktemp)"
+    jq -n --arg s "$estado" '[{op: "add", path: "/fields/System.State", value: $s}]' >"$patch"
+    novo="$(azdo_send PATCH "/${WI_PROJECT}/_apis/wit/workItems/${id}?api-version=7.1" "$pat" application/json-patch+json "$patch" \
+      | jq -r '.fields["System.State"]')"
+    rm -f "$patch"
+    echo "#${id}: estado -> ${novo}"
+  fi
+}
+
 # Chaves dos campos que carregam texto PRÓPRIO do work item (custom do processo,
 # critérios de aceite, protótipo…), fora o metadata do sistema e o que já foi
 # impresso no cabeçalho/repro. Requisito costuma morar num campo custom — por
@@ -676,17 +757,22 @@ print(t.strip())'
 }
 
 cmd_wi() {
-  [[ $# -eq 0 ]] && die "uso: dx wi <id> [--relacoes] [--no-anexos] [--dir <dir>] [--json]"
+  [[ $# -eq 0 ]] && die "uso: dx wi <id> [--relacoes] [--no-anexos] [--dir <dir>] [--json] [--mencao] [--comentar <arq>] [--estado <E>] | dx wi lista [--tipo T] [--dias N]"
   local id="$1"; shift
-  [[ "$id" =~ ^[0-9]+$ ]] || die "id inválido: '$id' (esperado número)"
+  local want_lista=0
+  if [[ "$id" == "lista" ]]; then want_lista=1; fi
+  [[ $want_lista -eq 1 || "$id" =~ ^[0-9]+$ ]] || die "id inválido: '$id' (esperado número ou 'lista')"
 
-  local want_relacoes=0 want_json=0 no_anexos=0 out_dir=""
-  while [[ $# -gt 0 ]]; do
+  local want_relacoes=0 want_json=0 no_anexos=0 out_dir="" want_mencao=0 estado="" comentario=""
+  while [[ $want_lista -eq 0 && $# -gt 0 ]]; do
     case "$1" in
       --relacoes)  want_relacoes=1; shift ;;
       --no-anexos) no_anexos=1; shift ;;
       --json)      want_json=1; shift ;;
       --dir)       out_dir="${2:-}"; [[ -z "$out_dir" ]] && die "--dir requer um caminho"; shift 2 ;;
+      --mencao)    want_mencao=1; shift ;;
+      --estado)    estado="${2:-}"; [[ -z "$estado" ]] && die "--estado requer o nome do estado (ex.: \"For Test\")"; shift 2 ;;
+      --comentar)  comentario="${2:-}"; [[ -z "$comentario" ]] && die "--comentar requer um arquivo HTML (ou - para stdin)"; shift 2 ;;
       *)           die "flag desconhecida em wi: $1" ;;
     esac
   done
@@ -705,7 +791,26 @@ cmd_wi() {
   # Sem --max-lines explícito, o teto sobe — a task tem que sair inteira.
   if [[ $MAX_LINES_SET -eq 0 ]]; then MAX_LINES=1000; fi
 
+  if [[ $want_lista -eq 1 ]]; then
+    cmd_wi_lista "$@"
+    return
+  fi
+
   local pat; pat="$(load_azdo_pat)"
+
+  # Escrita: só o que foi pedido, sem reimprimir a task.
+  if [[ -n "$estado" || -n "$comentario" ]]; then
+    _wi_escrever "$id" "$estado" "$comentario" "$pat"
+    return
+  fi
+
+  # Menção ao criador do item, pronta para colar no HTML de --comentar.
+  if [[ $want_mencao -eq 1 ]]; then
+    azdo_api "/${WI_PROJECT}/_apis/wit/workItems/${id}?fields=System.CreatedBy&api-version=7.1" "$pat" \
+      | jq -r '.fields["System.CreatedBy"] | "<a href=\"#\" data-vss-mention=\"version:2.0,\(.id)\">@\(.uniqueName | split("@")[0])</a>"'
+    return
+  fi
+
   local json
   json="$(azdo_api "/${WI_PROJECT}/_apis/wit/workItems/${id}?\$expand=all&api-version=7.1" "$pat")"
 
@@ -725,6 +830,7 @@ cmd_wi() {
         "Sprint   : \($f["System.IterationPath"] // "-")",
         "Assigned : \(($f["System.AssignedTo"].displayName) // "-")",
         "Criado   : \($f["System.CreatedDate"] // "-")",
+        "Criador  : \(($f["System.CreatedBy"].displayName) // "-")",
         "Tags     : \($f["System.Tags"] // "-")"
     ' <<<"$json"
 

@@ -239,6 +239,21 @@ dx wi 1234 --json | jq    # payload cru da API (qualquer campo)
 dx --raw wi 1234          # texto integral, sem truncar linhas longas
 ```
 
+### Listar e escrever (PAT com Work Items: Read & write)
+
+```bash
+$ dx wi lista --tipo Bug
+1234 | Bug | New | Ana Souza -> Bruno Lima | Total do pedido não soma o frete
+1240 | Bug | Active | Ana Souza -> Bruno Lima | Filtro de data ignora o fuso
+
+$ dx wi 1234 --mencao
+<a href="#" data-vss-mention="version:2.0,00000000-0000-0000-0000-000000000000">@ana.souza</a>
+
+$ dx wi 1234 --comentar c1234.html --estado "For Test"
+#1234: comentário 987654 publicado
+#1234: estado -> For Test
+```
+
 Detalhes: o HTML vira texto legível; **todo campo preenchido vira um bloco** (campo
 custom do processo aparece com o rótulo real, não com o GUID da API); as seções de
 comentários e anexos saem mesmo zeradas, pra não confundir "não tem" com "não olhei";
