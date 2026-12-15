@@ -325,9 +325,10 @@ atual), e a seção `--- Anexos ---` no retorno lista os caminhos locais. É
 **idempotente** (não rebaixa o que já existe) e dedup por GUID (imagem inline que
 também conste como `AttachedFile` baixa uma vez só). Use `--dir` ou `--no-anexos`.
 
-**Autenticação:** o PAT (Personal Access Token) é lido do `.env` na raiz do repo
-token nunca é ecoado. Escopo mínimo do PAT: **Work Items → Read** (a leitura de
-anexos faz parte do mesmo escopo).
+**Autenticação:** o PAT (Personal Access Token) é lido de `DX_AZDO_PAT` no `.env`
+da raiz do repo (ou do arquivo em `DX_ENV_FILE`), e o token nunca é ecoado. Escopo
+do PAT: **Work Items → Read** para ler (a leitura de anexos faz parte do mesmo
+escopo); **Work Items → Read & write** para `--estado` e `--comentar`.
 
 ### Flags globais
 
