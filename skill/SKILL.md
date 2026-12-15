@@ -155,6 +155,21 @@ Quando o usuário pede para analisar/resolver as tasks que o QA abriu:
 6. 🔒 **Mostrar o texto dos comentários antes** e, aprovados, publicar e mover para o estado de
    teste (ex.: `--estado "For Test"`). Publique o comentário antes de mudar o estado.
 
+**Antes de perguntar ou pedir confirmação ao QA/PO** (em comentário ou em texto para o usuário
+repassar): pergunta que o item ou o sistema já respondem faz parecer que a task não foi lida.
+Só pergunte o que sobrar depois de:
+
+- **reler o item inteiro** (repro, prints, comentários, pai): o passo a passo e o esperado
+  costumam estar lá; cite o trecho em vez de perguntar;
+- **verificar** em código, banco e log, no ambiente e com a massa do relato. "Não reproduz" só
+  depois disso, dizendo o que foi tentado e o que diferiu, nunca um "pode mandar mais detalhes?";
+- **decidir** o que é técnico ou de tela: a escolha é do dev e entra em "Correção"/"Atenção no teste";
+- **validar você mesmo** o seu achado (dado, teste), em vez de pedir que confirmem.
+
+Sobra o que depende de regra de negócio ou intenção que só QA/PO conhece **e** muda o que será
+feito: escreva com o que já foi verificado e as alternativas ("A ou B? Proponho A porque…").
+Comentário sem pergunta é o normal.
+
 Modelo do comentário (HTML, um por task; a menção vem de `dx wi <id> --mencao`):
 
 ```html
